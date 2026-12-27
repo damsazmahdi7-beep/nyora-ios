@@ -2811,7 +2811,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "export PATH=\"$PATH:/opt/homebrew/bin\"\n\nif which swiftlint >/dev/null; then\n  if [ \"${NYORA_LINT_WARN_ONLY:-NO}\" = \"YES\" ]; then\n    swiftlint lint --lenient\n  else\n    swiftlint\n  fi\nelse\n  echo \"warning: SwiftLint not installed, download from https://github.com/realm/SwiftLint\"\nfi\n";
+			shellScript = "# ML Kit binary SwiftPM targets do not copy their OCR model bundles.\nif [ \"${PLATFORM_NAME:-}\" = \"iphoneos\" ]; then\n  /bin/bash \"$SRCROOT/scripts/install-mlkit-ocr-models.sh\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\" \"$DERIVED_FILE_DIR/nyora-mlkit-ocr\" || exit $?\nfi\n\nexport PATH=\"$PATH:/opt/homebrew/bin\"\n\nif which swiftlint >/dev/null; then\n  if [ \"${NYORA_LINT_WARN_ONLY:-NO}\" = \"YES\" ]; then\n    swiftlint lint --lenient\n  else\n    swiftlint\n  fi\nelse\n  echo \"warning: SwiftLint not installed, download from https://github.com/realm/SwiftLint\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -3510,6 +3510,11 @@
 				DEVELOPMENT_TEAM = Q444ZYRBTD;
 				ENABLE_PREVIEWS = YES;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = arm64;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-all_load",
+				);
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/vendor/nyora-engine",
@@ -3560,6 +3565,11 @@
 				DEVELOPMENT_TEAM = Q444ZYRBTD;
 				ENABLE_PREVIEWS = YES;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = arm64;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+					"-all_load",
+				);
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/vendor/nyora-engine",
@@ -3760,7 +3770,7 @@
 			repositoryURL = "https://github.com/d-date/google-mlkit-swiftpm";
 			requirement = {
 				kind = exactVersion;
-				version = "9.0.0-1";
+				version = "9.0.3";
 			};
 		};
 		FB171149296770CC00AD523D /* XCRemoteSwiftPackageReference "Nuke" */ = {

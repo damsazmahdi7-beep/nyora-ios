@@ -61,6 +61,7 @@ workflows:
           set -euo pipefail
           app="$CM_BUILD_DIR/build/Nyora.xcarchive/Products/Applications/Nyora.app"
           test -f "$app/Info.plist"
+          bash "$CM_BUILD_DIR/scripts/install-mlkit-ocr-models.sh" --verify "$app"
           cd "$CM_BUILD_DIR/build"
           mkdir -p ipa-staging/Payload
           ditto "$app" ipa-staging/Payload/Nyora.app

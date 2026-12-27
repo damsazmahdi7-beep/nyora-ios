@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/d-date/google-mlkit-swiftpm",
       "state" : {
-        "revision" : "49211c8a9ae45bef1d8e46abd77eed505b26c29a",
-        "version" : "9.0.0-1"
+        "revision" : "cb7b38136df5348b13056cd82a4f424fbd84ae6d",
+        "version" : "9.0.3"
       }
     },
     {

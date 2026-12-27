@@ -16,6 +16,7 @@
 //
 
 import CoreGraphics
+import Foundation
 
 #if canImport(MLKitTextRecognition) && !targetEnvironment(simulator)
 
@@ -27,13 +28,32 @@ import MLKitTextRecognitionChinese
 import MLKitTextRecognitionKorean
 
 extension OcrProvider {
-    /// Compiled-in only on device with the ML Kit package linked.
-    static let mlkitAvailable = true
+    /// The recognizers can throw an Objective-C exception if the separately
+    /// distributed model bundles were omitted or removed when signing the IPA.
+    /// Never initialize ML Kit in that case; OcrProvider then uses Apple Vision.
+    static let mlkitAvailable: Bool = {
+        let models = [
+            "Latin": "tflite_lstm_recognizer_latin_0.3.lstm_model",
+            "Chinese": "tflite_lstm_recognizer_zh_0.1.class_lst",
+            "Japanese": "tflite_lstm_recognizer_ja_0.1.lstm_model",
+            "Korean": "tflite_lstm_recognizer_ko_0.1.lstm_model"
+        ]
+        return models.allSatisfy { language, model in
+            let bundle = Bundle.main.bundleURL.appendingPathComponent("\(language)OCRResources.bundle")
+            let files = [model, "tflite_langid.tflite", "rpn_text_detector_mobile_space_to_depth_quantized_v2.tflite"]
+            return files.allSatisfy { file in
+                let url = bundle.appendingPathComponent(file)
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return false }
+                return size > 0
+            }
+        }
+    }()
 
     /// Run the Android-equivalent ML Kit ensemble. Returns blocks in image-pixel
     /// coordinates (top-left origin) — the same shape the Vision path yields, so
     /// `MangaTranslator` consumes it unchanged.
     func runMLKitOcr(cgImage: CGImage, imageSize: CGSize, sourceLang: String) async -> TextResult {
+        guard Self.mlkitAvailable else { return TextResult(blocks: [], language: "") }
         let uiImage = UIImage(cgImage: cgImage)
 
         // A language explicitly selected by the reader should not be overridden
