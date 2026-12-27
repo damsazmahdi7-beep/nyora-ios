@@ -1,0 +1,70 @@
+# Manual unsigned iOS device IPA for sideloading.
+# No App Store Connect integration or signing certificate is required for this build.
+workflows:
+  nyora-persian-ipa:
+    name: Nyora Persian - Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: "26.0"
+    scripts:
+      - name: Fetch and verify vendored Nyora engine
+        script: |
+          set -euo pipefail
+          git lfs install --local
+          fw=vendor/nyora-engine/NyoraEngine.xcframework
+          verify_engine() {
+            for slice in ios-arm64 ios-arm64_x86_64-simulator; do
+              bin="$fw/$slice/NyoraEngine.framework/NyoraEngine"
+              file "$bin" | grep -q 'Mach-O' || return 1
+              test -f "$fw/$slice/NyoraEngine.framework/Modules/module.modulemap" || return 1
+            done
+          }
+          if ! verify_engine; then
+            git lfs pull || true
+          fi
+          if ! verify_engine; then
+            # A GitHub fork may need to download its inherited LFS objects from upstream.
+            git remote get-url nyora-upstream >/dev/null 2>&1 || git remote add nyora-upstream https://github.com/Nyora-Manga/nyora-ios.git
+            git lfs fetch nyora-upstream HEAD
+            git lfs checkout
+          fi
+          verify_engine || { echo "NyoraEngine binaries are missing or still LFS pointers"; exit 1; }
+      - name: Check Xcode and iOS SDK
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+      - name: Optional AniList secret
+        script: |
+          set -euo pipefail
+          if [ -n "${NYORA_ANILIST_CLIENT_SECRET:-}" ]; then
+            printf 'NYORA_ANILIST_CLIENT_SECRET = %s\n' "$NYORA_ANILIST_CLIENT_SECRET" > Shared/Secrets.xcconfig
+          else
+            echo "No optional AniList secret supplied; building without AniList OAuth."
+          fi
+      - name: Archive unsigned device app
+        script: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild -project Nyora.xcodeproj \
+            -scheme "Nyora (iOS)" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$CM_BUILD_DIR/build/Nyora.xcarchive" \
+            -skipPackagePluginValidation \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            archive 2>&1 | tee build/xcodebuild.log
+      - name: Package IPA
+        script: |
+          set -euo pipefail
+          app="$CM_BUILD_DIR/build/Nyora.xcarchive/Products/Applications/Nyora.app"
+          test -f "$app/Info.plist"
+          cd "$CM_BUILD_DIR/build"
+          mkdir -p ipa-staging/Payload
+          ditto "$app" ipa-staging/Payload/Nyora.app
+          cd ipa-staging
+          zip -qry "../Nyora-Persian-$(git -C "$CM_BUILD_DIR" rev-parse --short HEAD).ipa" Payload
+    artifacts:
+      - build/Nyora-Persian-*.ipa
+      - build/xcodebuild.log
