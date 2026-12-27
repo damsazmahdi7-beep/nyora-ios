@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FAD00B000000000000000002 /* Vazirmatn-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = FAD00F000000000000000002 /* Vazirmatn-OFL.txt */; };
+		FAD00B000000000000000001 /* Vazirmatn-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FAD00F000000000000000001 /* Vazirmatn-Regular.ttf */; };
 		A60100000000000000000001 /* NyoraBackupModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100000000000000000011 /* NyoraBackupModels.swift */; };
 		A60100000000000000000002 /* NyoraBackupIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100000000000000000012 /* NyoraBackupIdentity.swift */; };
 		A60100000000000000000003 /* NyoraBackupCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100000000000000000013 /* NyoraBackupCodec.swift */; };
@@ -698,6 +700,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		FAD00F000000000000000002 /* Vazirmatn-OFL.txt */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text; path = "Vazirmatn-OFL.txt"; sourceTree = "<group>"; };
+		FAD00F000000000000000001 /* Vazirmatn-Regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "Vazirmatn-Regular.ttf"; sourceTree = "<group>"; };
 		A60100000000000000000011 /* NyoraBackupModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NyoraBackupModels.swift; sourceTree = "<group>"; };
 		A60100000000000000000012 /* NyoraBackupIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NyoraBackupIdentity.swift; sourceTree = "<group>"; };
 		A60100000000000000000013 /* NyoraBackupCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NyoraBackupCodec.swift; sourceTree = "<group>"; };
@@ -1397,6 +1401,8 @@
 			isa = PBXGroup;
 			children = (
 				5FFC4D99017502C24B718EF7 /* Poppins-Regular.ttf */,
+				FAD00F000000000000000002 /* Vazirmatn-OFL.txt */,
+				FAD00F000000000000000001 /* Vazirmatn-Regular.ttf */,
 				5638448380D73A97E952206F /* Poppins-Medium.ttf */,
 				3DB9E48E6CBDF80037AE731E /* Poppins-SemiBold.ttf */,
 				705EFF46218F7C9567BD43D4 /* Poppins-Bold.ttf */,
@@ -2770,6 +2776,8 @@
 				FB4ADCA22814DD4600F6D7FB /* Localizable.strings in Resources */,
 				FB1DD89D2EF1A6BC0007FC78 /* AppIcon.icon in Resources */,
 				2BA47C03FC754A4516603E44 /* Poppins-Regular.ttf in Resources */,
+				FAD00B000000000000000002 /* Vazirmatn-OFL.txt in Resources */,
+				FAD00B000000000000000001 /* Vazirmatn-Regular.ttf in Resources */,
 				D82B64BAB7C7EB52757C6D08 /* Poppins-Medium.ttf in Resources */,
 				5A1EF26D022AC7ECB1916938 /* Poppins-SemiBold.ttf in Resources */,
 				90B021E2A66BC190A5F985F2 /* Poppins-Bold.ttf in Resources */,

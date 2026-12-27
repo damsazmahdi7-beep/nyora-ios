@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CoreText
 
 /// Draws translated bubbles over a manga page: pass 1 paints an opaque fill to erase the
 /// original text, pass 2 draws the translated line. Maps image-pixel boxes into the
@@ -11,34 +12,35 @@ struct TranslationOverlayView: View {
 
     private let coverExpand: CGFloat = 6
     private let textPad: CGFloat = 5
-    private let minFont: CGFloat = 8
+    private let minFont: CGFloat = 6
     private let maxFont: CGFloat = 38
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            // Pass 1 — erase original text
             ForEach(blocks) { block in
-                if block.state != .translating {
+                if block.state != .translating,
+                   !block.translatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   block.translatedText != block.originalText {
                     let vr = coverRect(for: block.boundingBox)
-                    block.backgroundColor
+                    let padding = min(textPad, min(vr.width, vr.height) * 0.12)
+                    let textRect = vr.insetBy(dx: padding, dy: padding)
+                    let rtl = PersianTranslation.isRTL(block.translatedText)
+                    let fontSize = fitFontSize(text: block.translatedText, box: textRect, rtl: rtl)
+                    // If the region is too small to show the whole translation, leave the
+                    // original visible rather than painting an illegible, truncated overlay.
+                    if let fontSize, vr.width > 0, vr.height > 0 {
+                        let isDark = block.backgroundColor.luminance < 0.45
+                        ZStack {
+                            block.backgroundColor
+                            BubbleLabel(text: block.translatedText, fontSize: fontSize,
+                                        rtl: rtl, color: isDark ? .white : .black)
+                                .frame(width: textRect.width, height: textRect.height)
+                        }
                         .frame(width: vr.width, height: vr.height)
+                        .clipped()
                         .position(x: vr.midX, y: vr.midY)
-                }
-            }
-            // Pass 2 — translated text
-            ForEach(blocks) { block in
-                if block.state != .translating, !block.translatedText.isEmpty {
-                    let vr = coverRect(for: block.boundingBox)
-                    let isDark = block.backgroundColor.luminance < 0.45
-                    let fs = fitFontSize(text: block.translatedText, box: vr.insetBy(dx: textPad, dy: textPad))
-                    Text(block.translatedText)
-                        .font(.system(size: fs, weight: .medium, design: .rounded))
-                        .foregroundStyle(isDark ? Color.white : Color.black)
-                        .multilineTextAlignment(.center)
-                        .minimumScaleFactor(0.5)
-                        .frame(width: vr.width - textPad * 2, height: vr.height - textPad * 2, alignment: .center)
-                        .position(x: vr.midX, y: vr.midY)
+                    }
                 }
             }
         }
@@ -64,21 +66,66 @@ struct TranslationOverlayView: View {
         viewRect(for: imgBox).insetBy(dx: -coverExpand, dy: -coverExpand)
     }
 
-    private func fitFontSize(text: String, box: CGRect) -> CGFloat {
-        guard box.width > 0, box.height > 0 else { return minFont }
-        let base = min(max(box.height * 0.45, minFont), maxFont)
-        for size in stride(from: base, through: minFont, by: -1) {
-            if measureHeight(text, fontSize: size, maxWidth: box.width) <= box.height { return size }
+    private func fitFontSize(text: String, box: CGRect, rtl: Bool) -> CGFloat? {
+        guard box.width > 0, box.height > 0 else { return nil }
+        func fits(_ size: CGFloat) -> Bool {
+            let text = BubbleLabel.attributed(text, fontSize: size, rtl: rtl, color: .black)
+            let measured = text.boundingRect(with: CGSize(width: box.width, height: .greatestFiniteMagnitude),
+                                             options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            return ceil(measured.height) <= box.height && ceil(measured.width) <= box.width
         }
-        return minFont
+        // Binary search uses the actual rendering font and writing direction.
+        let smallest = minFont
+        guard fits(smallest) else { return nil }
+        var lo = smallest, hi = min(maxFont, box.height)
+        for _ in 0..<9 {
+            let mid = (lo + hi) / 2
+            if fits(mid) { lo = mid } else { hi = mid }
+        }
+        return lo
+    }
+}
+
+/// UIKit lays out bidirectional text, Persian shaping, punctuation and mixed Latin names.
+private struct BubbleLabel: UIViewRepresentable {
+    let text: String
+    let fontSize: CGFloat
+    let rtl: Bool
+    let color: UIColor
+
+    private static let registeredFont: Bool = {
+        guard let url = Bundle.main.url(forResource: "Vazirmatn-Regular", withExtension: "ttf") else { return false }
+        return CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    }()
+
+    static func attributed(_ text: String, fontSize: CGFloat, rtl: Bool, color: UIColor) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.baseWritingDirection = rtl ? .rightToLeft : .leftToRight
+        paragraph.lineBreakMode = .byWordWrapping
+        if rtl { _ = registeredFont }
+        let font = rtl ? UIFont(name: "Vazirmatn-Regular", size: fontSize) : nil
+        return NSAttributedString(string: text, attributes: [
+            .font: font ?? UIFont.systemFont(ofSize: fontSize, weight: .medium),
+            .foregroundColor: color, .paragraphStyle: paragraph
+        ])
     }
 
-    private func measureHeight(_ text: String, fontSize: CGFloat, maxWidth: CGFloat) -> CGFloat {
-        let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
-        let size = CGSize(width: maxWidth, height: .greatestFiniteMagnitude)
-        return (text as NSString).boundingRect(
-            with: size, options: [.usesLineFragmentOrigin],
-            attributes: [.font: font], context: nil).height
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.lineBreakMode = .byWordWrapping
+        label.isUserInteractionEnabled = false
+        label.adjustsFontSizeToFitWidth = false
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        label.semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+        label.attributedText = Self.attributed(text, fontSize: fontSize, rtl: rtl, color: color)
     }
 }
 

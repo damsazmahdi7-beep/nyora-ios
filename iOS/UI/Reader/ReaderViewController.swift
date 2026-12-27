@@ -181,6 +181,7 @@ class ReaderViewController: BaseObservingViewController {
             action: #selector(toggleTranslate(_:))
         )
         button.tintColor = translateOn ? .tintColor : nil
+        button.accessibilityLabel = translateOn ? "Show original text" : "Show translated text"
         return button
     }()
 
@@ -738,6 +739,7 @@ class ReaderViewController: BaseObservingViewController {
         let on = TranslationController.shared.enabled
         sender.image = UIImage(systemName: on ? "character.bubble.fill" : "character.bubble")
         sender.tintColor = on ? .tintColor : nil
+        sender.accessibilityLabel = on ? "Show original text" : "Show translated text"
     }
 
     // MARK: - Orientation quick control (NP-016)

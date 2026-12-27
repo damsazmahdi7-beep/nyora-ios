@@ -16,6 +16,7 @@ import ZIPFoundation
 class ReaderWebtoonPageNode: BaseObservingCellNode {
     let source: AidokuRunner.Source?
     let page: Page
+    let translationSeriesKey: String
 
     weak var delegate: ReaderWebtoonViewController?
 
@@ -56,6 +57,7 @@ class ReaderWebtoonPageNode: BaseObservingCellNode {
     // Translation overlay (ported feature)
     private var translationHost: UIHostingController<TranslationOverlayContainer>?
     private var translationTask: Task<Void, Never>?
+    private var translatedImageID: ObjectIdentifier?
 
     lazy var textNode = HostingNode(content: MarkdownView(page.text ?? ""))
 
@@ -65,10 +67,12 @@ class ReaderWebtoonPageNode: BaseObservingCellNode {
 
     init(
         source: AidokuRunner.Source?,
-        page: Page
+        page: Page,
+        translationSeriesKey: String
     ) {
         self.source = source
         self.page = page
+        self.translationSeriesKey = translationSeriesKey
         super.init()
         automaticallyManagesSubnodes = true
         shouldAnimateSizeChanges = false
@@ -86,7 +90,10 @@ class ReaderWebtoonPageNode: BaseObservingCellNode {
             self?.transition()
         }
         addObserver(forName: .translationSettingsChanged) { [weak self] _ in
-            Task { @MainActor in self?.refreshTranslation() }
+            Task { @MainActor in
+                self?.removeTranslationOverlay()
+                self?.refreshTranslation()
+            }
         }
     }
 
@@ -536,7 +543,12 @@ extension ReaderWebtoonPageNode {
 
     @MainActor
     func refreshTranslation() {
-        if TranslationController.shared.enabled, let cg = image?.cgImage {
+        let settings = TranslationController.shared
+        if settings.enabled, let image, let cg = image.cgImage,
+           isVisible || (settings.pretranslate && delegate?.shouldPretranslate(page) == true) {
+            guard translatedImageID != ObjectIdentifier(image) else { return }
+            removeTranslationOverlay()
+            translatedImageID = ObjectIdentifier(image)
             startTranslation(cg: cg)
         } else {
             removeTranslationOverlay()
@@ -561,7 +573,11 @@ extension ReaderWebtoonPageNode {
                 apiKey: controller.byokApiKey,
                 model: controller.byokModel
             ),
-            pageKey: "\(page.chapterId)\u{1}\(page.index)|\(ImageProcessingSettingsKey.getProcessorSettingsKey())"
+            pageKey: "\(page.sourceId)|\(page.chapterId)\u{1}\(page.index)|\(ImageProcessingSettingsKey.getProcessorSettingsKey())",
+            seriesKey: translationSeriesKey,
+            persistentCache: controller.persistentCache,
+            colloquialPersian: controller.colloquialPersian,
+            glossary: controller.nameGlossary
         )
         translationTask = Task { [weak self] in
             for await blocks in stream {
@@ -599,6 +615,7 @@ extension ReaderWebtoonPageNode {
     private func removeTranslationOverlay() {
         translationTask?.cancel()
         translationTask = nil
+        translatedImageID = nil
         translationHost?.view.removeFromSuperview()
         translationHost = nil
     }

@@ -1,6 +1,8 @@
 import Foundation
 import CoreGraphics
 import SwiftUI
+import CryptoKit
+import UIKit
 
 /// Orchestrates the manga-translation pipeline, mirroring nyora-android's `MangaTranslator`:
 /// OCR → merge blocks into bubbles → machine translation (Google) → Apple Intelligence
@@ -17,15 +19,142 @@ actor MangaTranslator {
     private var cacheOrder: [String] = []
     private static let cacheLimit = 60
 
-    private func cachedBlocks(_ key: String) -> [TranslatedBlock]? { cache[key] }
-    private func storeBlocks(_ key: String, _ blocks: [TranslatedBlock]) {
-        if cache[key] == nil {
-            cacheOrder.append(key)
-            if cacheOrder.count > Self.cacheLimit {
-                cache.removeValue(forKey: cacheOrder.removeFirst())
-            }
+    private var cacheGeneration = 0
+    private let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Nyora-Persian-Translations-v1", isDirectory: true)
+    private let contextDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Nyora-Persian-Context-v1", isDirectory: true)
+
+    private struct StoredBlock: Codable {
+        let id: String
+        let original: String
+        let translated: String
+        let box: CGRect
+        let state: Int
+        let rgba: [Double]
+
+        init(_ block: TranslatedBlock) {
+            id = block.id; original = block.originalText; translated = block.translatedText
+            box = block.boundingBox; state = block.state.rawValue
+            var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
+            UIColor(block.backgroundColor).getRed(&r, green: &g, blue: &b, alpha: &a)
+            rgba = [Double(r), Double(g), Double(b), Double(a)]
         }
+
+        var block: TranslatedBlock? {
+            guard rgba.count == 4, let state = TranslationState(rawValue: state) else { return nil }
+            return TranslatedBlock(id: id, originalText: original, translatedText: translated,
+                                   boundingBox: box, state: state,
+                                   backgroundColor: Color(red: rgba[0], green: rgba[1], blue: rgba[2], opacity: rgba[3]))
+        }
+    }
+
+    private struct SeriesContext: Codable {
+        var names: [String: String] = [:]
+        var recent: [String] = []
+    }
+
+    private var seriesContexts: [String: SeriesContext] = [:]
+
+    private nonisolated static func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func url(_ key: String, in directory: URL) -> URL {
+        directory.appendingPathComponent(Self.digest(key) + ".json")
+    }
+
+    private func save<T: Encodable>(_ value: T, to file: URL) {
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(value).write(to: file, options: .atomic)
+            var directoryURL = file.deletingLastPathComponent()
+            var resourceValues = URLResourceValues()
+            resourceValues.isExcludedFromBackup = true
+            try? directoryURL.setResourceValues(resourceValues)
+        } catch { /* Translation remains usable when disk storage is unavailable. */ }
+    }
+
+    private func cachedBlocks(_ key: String, persistent: Bool) -> [TranslatedBlock]? {
+        if let hit = cache[key] {
+            cacheOrder.removeAll { $0 == key }
+            cacheOrder.append(key)
+            return hit
+        }
+        guard persistent, let data = try? Data(contentsOf: url(key, in: directory)),
+              let stored = try? JSONDecoder().decode([StoredBlock].self, from: data) else { return nil }
+        let hit = stored.compactMap(\.block)
+        guard hit.count == stored.count else { return nil }
+        storeMemory(key, hit)
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url(key, in: directory).path)
+        return hit
+    }
+
+    private func storeMemory(_ key: String, _ blocks: [TranslatedBlock]) {
+        cacheOrder.removeAll { $0 == key }
+        cacheOrder.append(key)
+        if cacheOrder.count > Self.cacheLimit { cache.removeValue(forKey: cacheOrder.removeFirst()) }
         cache[key] = blocks
+    }
+
+    private func storeBlocks(_ key: String, _ blocks: [TranslatedBlock], persistent: Bool, generation: Int) {
+        guard generation == cacheGeneration else { return }
+        storeMemory(key, blocks)
+        if persistent {
+            save(blocks.map(StoredBlock.init), to: url(key, in: directory))
+            prune(directory, maxBytes: 128 * 1024 * 1024)
+        }
+    }
+
+    private func prune(_ folder: URL, maxBytes: Int) {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys)) else { return }
+        let entries = files.compactMap { file -> (URL, Int, Date)? in
+            guard let values = try? file.resourceValues(forKeys: keys) else { return nil }
+            return (file, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
+        }.sorted { $0.2 < $1.2 }
+        var total = entries.reduce(0) { $0 + $1.1 }
+        for (file, size, _) in entries where total > maxBytes {
+            if (try? FileManager.default.removeItem(at: file)) != nil { total -= size }
+        }
+    }
+
+    private func context(for key: String, persistent: Bool) -> SeriesContext {
+        guard !key.isEmpty else { return SeriesContext() }
+        if let context = seriesContexts[key] { return context }
+        if persistent, let data = try? Data(contentsOf: url(key, in: contextDirectory)),
+           let context = try? JSONDecoder().decode(SeriesContext.self, from: data) {
+            seriesContexts[key] = context
+            return context
+        }
+        return SeriesContext()
+    }
+
+    private func remember(key: String, names: [String: String], originals: [String], translations: [String],
+                          persistent: Bool, generation: Int) {
+        guard !key.isEmpty, generation == cacheGeneration else { return }
+        var value = context(for: key, persistent: persistent)
+        for (name, spelling) in names where value.names.count < 200 {
+            guard name.count >= 2, name.count <= 80, spelling.count <= 80, PersianTranslation.isRTL(spelling),
+                  originals.contains(where: { $0.localizedCaseInsensitiveContains(name) }) else { continue }
+            if value.names[name] == nil { value.names[name] = PersianTranslation.normalize(spelling) }
+        }
+        value.recent = Array(translations.suffix(8)).map { String($0.prefix(250)) }
+        if seriesContexts.count >= 30, seriesContexts[key] == nil, let first = seriesContexts.keys.first {
+            seriesContexts.removeValue(forKey: first)
+        }
+        seriesContexts[key] = value
+        if persistent {
+            save(value, to: url(key, in: contextDirectory))
+            prune(contextDirectory, maxBytes: 8 * 1024 * 1024)
+        }
+    }
+
+    func clearCache() {
+        cacheGeneration += 1
+        cache.removeAll(); cacheOrder.removeAll(); seriesContexts.removeAll()
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.removeItem(at: contextDirectory)
     }
 
     /// Optional bring-your-own-key config, passed through when the engine is `.byok`.
@@ -48,7 +177,11 @@ actor MangaTranslator {
         engine: TranslationEngine = .google,
         useAppleIntelligence: Bool,
         byokConfig: ByokConfig? = nil,
-        pageKey: String = ""
+        pageKey: String = "",
+        seriesKey: String = "",
+        persistentCache: Bool = true,
+        colloquialPersian: Bool = true,
+        glossary: String = ""
     ) -> AsyncStream<[TranslatedBlock]> {
         AsyncStream { continuation in
             let work = Task {
@@ -60,10 +193,19 @@ actor MangaTranslator {
                 let byokIdentity = byokConfig.map {
                     "\(AIEndpointPolicy.cacheIdentity(for: $0.endpoint))|\($0.model.trimmingCharacters(in: .whitespacesAndNewlines))"
                 } ?? ""
-                let cacheKey = "\(pageKey)|\(sourceLang)|\(targetCode)|\(engine)|\(useAppleIntelligence)|\(byokIdentity)"
+                let generation = await self.cacheGeneration
+                // The bitmap hash prevents collisions between sources, split halves, or changed images.
+                let bitmapHash: String
+                if let pixels = cgImage.dataProvider?.data {
+                    bitmapHash = SHA256.hash(data: pixels as Data).map { String(format: "%02x", $0) }.joined()
+                } else {
+                    bitmapHash = "\(cgImage.width)x\(cgImage.height)"
+                }
+                let cacheKey = "\(pageKey)|\(cgImage.width)x\(cgImage.height)|\(bitmapHash)|\(sourceLang)|\(targetCode)|\(engine)|\(useAppleIntelligence)|\(byokIdentity)|\(colloquialPersian)|\(Self.digest(glossary))"
+                let contextKey = "\(seriesKey)|\(targetCode)|\(byokIdentity)"
 
                 // Cached hit (same page + settings already translated) → paint instantly, no rework.
-                if !pageKey.isEmpty, let hit = await self.cachedBlocks(cacheKey), !hit.isEmpty {
+                if !pageKey.isEmpty, let hit = await self.cachedBlocks(cacheKey, persistent: persistentCache), !hit.isEmpty {
                     guard !Task.isCancelled else { continuation.finish(); return }
                     continuation.yield(hit)
                     continuation.finish()
@@ -74,7 +216,7 @@ actor MangaTranslator {
                 let result = await ocr.runOcr(cgImage: cgImage, imageSize: imageSize, sourceLang: sourceLang)
                 guard !Task.isCancelled else { continuation.finish(); return }
                 if result.isEmpty { continuation.finish(); return }
-                let bubbles = mergeBlocksIntoBubbles(result.blocks)
+                let bubbles = mergeBlocksIntoBubbles(result.blocks, language: TranslationConfig.mtSourceCode(for: sourceLang, detected: result.language))
                 // The script OCR actually read wins over an "AUTO" setting. The MT
                 // layer needs a PINNED source language: `sl=auto` lets Google
                 // re-detect per request (so a bisected page can translate its two
@@ -102,40 +244,52 @@ actor MangaTranslator {
                 var effectiveEngine = engine
                 // Fall back to Google if Apple Intelligence was requested but
                 // isn't available (Simulator, iOS < 26, not enabled).
-                if effectiveEngine == .appleIntelligence, !aiReady {
+                if effectiveEngine == .appleIntelligence, !aiReady || targetCode == "fa" {
                     effectiveEngine = .google
                 }
 
                 let mt: [String]
+                var cacheable = true
                 switch effectiveEngine {
                 case .google:
-                    mt = await googleTranslate.translateBatch(originals, to: targetCode, from: mtSource)
+                    if targetCode == "fa" {
+                        let translated = await googleTranslate.translatePersian(originals, from: mtSource)
+                        mt = translated.lines
+                        cacheable = translated.complete
+                    } else {
+                        mt = await googleTranslate.translateBatch(originals, to: targetCode, from: mtSource)
+                    }
                 case .appleIntelligence:
                     mt = await AppleIntelligenceRefiner.shared.translate(
                         originals, sourceLang: sourceLang, targetLanguage: targetLang)
                 case .byok:
-                    // Seed the LLM with a fast Google draft, then let the model
-                    // produce the final, context-aware translation. If BYOK is
-                    // misconfigured the draft (or original) is kept.
-                    let draft = await googleTranslate.translateBatch(originals, to: targetCode, from: mtSource)
-                    // The draft resolves to the originals on failure or
-                    // cancellation; do not mistake that for permission to begin a
-                    // second (BYOK) network request for a recycled page.
-                    guard !Task.isCancelled else { continuation.finish(); return }
-                    if let cfg = byokConfig {
-                        mt = await byok.translate(
+                    if let cfg = byokConfig, !cfg.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       AIEndpointPolicy.chatCompletionsURL(baseURL: cfg.endpoint) != nil {
+                        let previous = await self.context(for: contextKey, persistent: persistentCache)
+                        let names = previous.names.merging(PersianTranslation.glossary(glossary)) { _, manual in manual }
+                        // Direct AI requests don't send OCR text to Google. On a failed
+                        // request, keep the original visible so the user can switch engines.
+                        let translated = await byok.translate(
                             originals: originals,
-                            mtDrafts: draft,
-                            sourceLang: sourceLang,
+                            mtDrafts: originals,
+                            sourceLang: mtSource,
                             targetLang: targetLang,
-                            config: .init(endpoint: cfg.endpoint, apiKey: cfg.apiKey, model: cfg.model))
+                            config: .init(endpoint: cfg.endpoint, apiKey: cfg.apiKey, model: cfg.model),
+                            glossary: names, previousDialogue: previous.recent, colloquial: colloquialPersian)
+                        mt = translated.lines
+                        cacheable = translated.complete
+                        if translated.complete, targetCode == "fa", !Task.isCancelled, !seriesKey.isEmpty {
+                            await self.remember(key: contextKey, names: translated.names, originals: originals,
+                                                translations: mt, persistent: persistentCache, generation: generation)
+                        }
                     } else {
-                        mt = draft
+                        mt = originals
+                        cacheable = false
                     }
                 }
                 guard !Task.isCancelled else { continuation.finish(); return }
                 for i in blocks.indices where i < mt.count {
-                    blocks[i].translatedText = mt[i]
+                    blocks[i].translatedText = targetCode == "fa" ? PersianTranslation.normalize(mt[i]) : mt[i]
                     blocks[i].state = .mt
                 }
                 continuation.yield(blocks)
@@ -143,7 +297,7 @@ actor MangaTranslator {
                 // 4) Apple Intelligence refine (on-device polish). Skipped when
                 // Apple Intelligence was already the primary engine (no point
                 // polishing its own output twice).
-                if useAppleIntelligence, effectiveEngine != .appleIntelligence, aiReady {
+                if useAppleIntelligence, effectiveEngine != .appleIntelligence, aiReady, targetCode != "fa" {
                     let polished = await AppleIntelligenceRefiner.shared.refine(
                         originals: originals, drafts: blocks.map(\.translatedText), targetLanguage: targetLang)
                     guard !Task.isCancelled else { continuation.finish(); return }
@@ -154,7 +308,11 @@ actor MangaTranslator {
                     continuation.yield(blocks)
                 }
                 guard !Task.isCancelled else { continuation.finish(); return }
-                if !pageKey.isEmpty { await self.storeBlocks(cacheKey, blocks) }
+                if !pageKey.isEmpty, cacheable, blocks.allSatisfy({
+                    !$0.translatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }), (targetCode == "fa" || blocks.allSatisfy({ $0.translatedText != $0.originalText })) {
+                    await self.storeBlocks(cacheKey, blocks, persistent: persistentCache, generation: generation)
+                }
                 continuation.finish()
             }
             // A page cell is often recycled before OCR/network work completes.
@@ -166,77 +324,39 @@ actor MangaTranslator {
 
     // MARK: Bubble clustering (Enhanced with 8-direction ray casting)
 
-    private struct MangaBubble { let text: String; let box: CGRect }
+    struct MangaBubble { let text: String; let box: CGRect }
 
-    private nonisolated func mergeBlocksIntoBubbles(_ blocks: [OcrProvider.MangaBlock]) -> [MangaBubble] {
+    nonisolated func mergeBlocksIntoBubbles(_ blocks: [OcrProvider.MangaBlock], language: String) -> [MangaBubble] {
         if blocks.isEmpty { return [] }
-        
         let n = blocks.count
         var adj = Array(repeating: Set<Int>(), count: n)
-        
-        // Thresholds derived from average block dimensions
+        let cjk = ["ja", "zh", "zh-CN", "ko"].contains(language)
         let avgW = blocks.map { $0.boundingBox.width }.reduce(0, +) / CGFloat(n)
         let avgH = blocks.map { $0.boundingBox.height }.reduce(0, +) / CGFloat(n)
-        let maxGap = max(avgW, avgH) * 1.5
-        
-        // 1) 8-Direction Ray Casting / Proximity Pass
-        let centers = blocks.map { CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY) }
-        
+        // Use local line sizes rather than the largest bubble on a page.
+        // Nearby parallel lines belong together; distant side-by-side balloons do not.
         for i in 0..<n {
             let a = blocks[i].boundingBox
-            let centerA = centers[i]
-            
             for j in (i+1)..<n {
                 let b = blocks[j].boundingBox
-                let centerB = centers[j]
-                
-                let dx = centerB.x - centerA.x
-                let dy = centerB.y - centerA.y
-                let dist = sqrt(dx*dx + dy*dy)
-                
-                if dist > maxGap * 2.0 { continue }
-                if a.intersects(b) {
-                    adj[i].insert(j); adj[j].insert(i)
-                    continue
-                }
-                
-                // Directional analysis
-                // Buckets for N, NE, E, SE, S, SW, W, NW
-                // We check if the blocks are aligned along these axes and within a reasonable gap.
-                let hOverlap = max(0, min(a.maxX, b.maxX) - max(a.minX, b.minX))
-                let vOverlap = max(0, min(a.maxY, b.maxY) - max(a.minY, b.minY))
-                let minW = min(a.width, b.width)
-                let minH = min(a.height, b.height)
-                
-                var connected = false
-                
-                // Vertical N/S: high horizontal overlap, reasonable vertical gap
-                if hOverlap > minW * 0.4 {
-                    let vGap = abs(dy) - (a.height + b.height) / 2
-                    if vGap < maxGap { connected = true }
-                }
-                
-                // Horizontal E/W: high vertical overlap, reasonable horizontal gap
-                if !connected && vOverlap > minH * 0.4 {
-                    let hGap = abs(dx) - (a.width + b.width) / 2
-                    if hGap < maxGap { connected = true }
-                }
-                
-                // Diagonal NE/SE/SW/NW: reasonable combined gap
-                if !connected {
-                    let hGap = abs(dx) - (a.width + b.width) / 2
-                    let vGap = abs(dy) - (a.height + b.height) / 2
-                    if hGap < maxGap * 0.5 && vGap < maxGap * 0.5 {
-                        connected = true
-                    }
-                }
-
-                if connected {
+                let minW = max(1, min(a.width, b.width))
+                let minH = max(1, min(a.height, b.height))
+                let horizontalOverlap = max(0, min(a.maxX, b.maxX) - max(a.minX, b.minX))
+                let verticalOverlap = max(0, min(a.maxY, b.maxY) - max(a.minY, b.minY))
+                let gapX = max(0, max(a.minX, b.minX) - min(a.maxX, b.maxX))
+                let gapY = max(0, max(a.minY, b.minY) - min(a.maxY, b.maxY))
+                let vertical = cjk && a.height > a.width * 1.3 && b.height > b.width * 1.3
+                let aligned = vertical
+                    ? (verticalOverlap > minH * 0.45 && gapX <= minW * 0.85)
+                    : (horizontalOverlap > minW * 0.38 && gapY <= minH * 0.75)
+                let sameLine = !vertical && verticalOverlap > minH * 0.7 && gapX < minH * 0.45
+                let sameColumn = vertical && horizontalOverlap > minW * 0.7 && gapY < minW * 0.6
+                if a.intersects(b) || aligned || sameLine || sameColumn {
                     adj[i].insert(j); adj[j].insert(i)
                 }
             }
         }
-        
+
         // 2) Connected Components (Graph BFS)
         var components: [[Int]] = []
         var visited = Set<Int>()
@@ -259,33 +379,41 @@ actor MangaTranslator {
         }
         
         // 3) Reconstruct Bubbles
-        return components.map { indices in
+        let bubbles = components.map { indices in
             let cluster = indices.map { blocks[$0] }
             
             // Sort reading order based on dominant direction
             let box = cluster.reduce(cluster[0].boundingBox) { $0.union($1.boundingBox) }
-            let isVertical = box.height > box.width * 1.2
+            let isVertical = cjk && cluster.filter { $0.boundingBox.height > $0.boundingBox.width * 1.3 }.count * 2 > cluster.count
             
             let sorted: [OcrProvider.MangaBlock]
             if isVertical {
                 // Vertical Japanese: Right-to-left columns, Top-to-bottom rows
                 sorted = cluster.sorted {
-                    if abs($0.boundingBox.midX - $1.boundingBox.midX) > avgW * 0.5 {
-                        return $0.boundingBox.midX > $1.boundingBox.midX // RTL
-                    }
+                    let band = max(1, avgW * 0.5)
+                    let first = Int($0.boundingBox.midX / band), second = Int($1.boundingBox.midX / band)
+                    if first != second { return first > second }
                     return $0.boundingBox.midY < $1.boundingBox.midY // TTB
                 }
             } else {
                 // Horizontal: Top-to-bottom, Left-to-right
                 sorted = cluster.sorted {
-                    if abs($0.boundingBox.midY - $1.boundingBox.midY) > avgH * 0.5 {
-                        return $0.boundingBox.midY < $1.boundingBox.midY // TTB
-                    }
+                    let band = max(1, avgH * 0.5)
+                    let first = Int($0.boundingBox.midY / band), second = Int($1.boundingBox.midY / band)
+                    if first != second { return first < second }
                     return $0.boundingBox.midX < $1.boundingBox.midX // LTR
                 }
             }
             
-            return MangaBubble(text: sorted.map(\.text).joined(separator: " "), box: box)
+            return MangaBubble(text: sorted.map(\.text).joined(separator: isVertical ? "" : " "), box: box)
+        }
+        // Japanese pages read right-to-left within a row; scroll comics read down.
+        // Group by row bands rather than a non-transitive distance comparator.
+        let rowHeight = max(1, min(avgH, 80))
+        return bubbles.sorted {
+            let a = Int($0.box.midY / rowHeight), b = Int($1.box.midY / rowHeight)
+            if a != b { return a < b }
+            return language == "ja" ? $0.box.midX > $1.box.midX : $0.box.midX < $1.box.midX
         }
     }
 

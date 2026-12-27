@@ -86,6 +86,34 @@ actor GoogleTranslate {
         return await head + tail
     }
 
+    /// Persian requests are bounded and report whether every bubble was successful.
+    /// This distinguishes an actual unchanged name/SFX from a network fallback.
+    func translatePersian(_ texts: [String], from source: String) async -> (lines: [String], complete: Bool) {
+        let sourceCode = Self.gtxSource[source] ?? (source.isEmpty ? "auto" : source)
+        return await translatePersianRun(texts, source: sourceCode)
+    }
+
+    private func translatePersianRun(_ texts: [String], source: String) async -> (lines: [String], complete: Bool) {
+        guard !texts.isEmpty else { return ([], true) }
+        guard !Task.isCancelled else { return (texts, false) }
+        if texts.count == 1 {
+            guard let value = try? await gtx(texts[0], target: "fa", source: source),
+                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (texts, false) }
+            return ([PersianTranslation.normalize(value)], true)
+        }
+        let joined = texts.joined(separator: Self.delimiter)
+        if joined.utf8.count <= 1000,
+           let value = try? await gtx(joined, target: "fa", source: source),
+           let parts = splitParts(value, texts.count),
+           parts.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            return (parts.map(PersianTranslation.normalize), true)
+        }
+        let middle = texts.count / 2
+        let first = await translatePersianRun(Array(texts[..<middle]), source: source)
+        let last = await translatePersianRun(Array(texts[middle...]), source: source)
+        return (first.lines + last.lines, first.complete && last.complete)
+    }
+
     // MARK: - Public API
 
     /// One prepared bubble on its way through the pipeline.
@@ -110,6 +138,12 @@ actor GoogleTranslate {
         guard !texts.isEmpty else { return [] }
         let lang = source                                    // before the gtx code mapping
         let sourceCode = Self.gtxSource[source] ?? (source.isEmpty ? "auto" : source)
+
+        // English-specific SFX/stutter repair must not rewrite Persian output.
+        if target == "fa" {
+            let result = await translatePersian(texts, from: source)
+            return result.lines
+        }
 
         var prepared: [Prepared] = texts.map { raw in
             let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)

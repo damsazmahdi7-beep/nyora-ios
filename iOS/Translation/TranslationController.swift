@@ -39,6 +39,7 @@ final class TranslationController {
 
     private init() {
         let defaults = UserDefaults.standard
+        defaults.register(defaults: [Keys.target: "Persian", Keys.useAI: true])
         if let legacy = defaults.string(forKey: Keys.legacyByokApiKey), !legacy.isEmpty,
            KeychainSecretStore.value(for: Self.byokKeychainAccount) == nil {
             _ = KeychainSecretStore.set(legacy, for: Self.byokKeychainAccount)
@@ -58,7 +59,7 @@ final class TranslationController {
     }
 
     var targetLanguage: String {
-        get { UserDefaults.standard.string(forKey: Keys.target) ?? "English" }
+        get { UserDefaults.standard.string(forKey: Keys.target) ?? "Persian" }
         set { UserDefaults.standard.set(newValue, forKey: Keys.target); postChanged() }
     }
 
@@ -109,6 +110,31 @@ final class TranslationController {
     var byokModel: String {
         get { UserDefaults.standard.string(forKey: Keys.byokModel) ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: Keys.byokModel); postChanged() }
+    }
+
+    var persistentCache: Bool {
+        get { UserDefaults.standard.object(forKey: "Reader.translateDiskCache") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "Reader.translateDiskCache"); postChanged() }
+    }
+
+    var pretranslate: Bool {
+        get { UserDefaults.standard.bool(forKey: "Reader.translatePrefetch") }
+        set { UserDefaults.standard.set(newValue, forKey: "Reader.translatePrefetch"); postChanged() }
+    }
+
+    var colloquialPersian: Bool {
+        get { UserDefaults.standard.object(forKey: "Reader.translatePersianColloquial") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "Reader.translatePersianColloquial"); postChanged() }
+    }
+
+    var nameGlossary: String {
+        get { UserDefaults.standard.string(forKey: "Reader.translateGlossary") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "Reader.translateGlossary"); postChanged() }
+    }
+
+    func clearTranslationCache() async {
+        await translator.clearCache()
+        postChanged()
     }
 
     func toggle() {

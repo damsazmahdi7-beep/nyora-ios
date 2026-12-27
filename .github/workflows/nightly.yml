@@ -1,6 +1,6 @@
-name: Build and upload nightly ipa
+name: Build Nyora Persian IPA
 
-on: [push, workflow_dispatch]
+on: workflow_dispatch
 
 jobs:
   build:
@@ -63,10 +63,10 @@ jobs:
         run: |
           mkdir Payload
           cp -r build/Nyora.xcarchive/Products/Applications/Nyora.app Payload
-          zip -r "Nyora-iOS_nightly-${{ steps.commitinfo.outputs.sha_short }}.ipa" Payload
+          zip -r "Nyora-Persian-${{ steps.commitinfo.outputs.sha_short }}.ipa" Payload
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Nyora-iOS_nightly-${{ steps.commitinfo.outputs.sha_short }}
-          path: Nyora-iOS_nightly-${{ steps.commitinfo.outputs.sha_short }}.ipa
+          name: Nyora-Persian-${{ steps.commitinfo.outputs.sha_short }}
+          path: Nyora-Persian-${{ steps.commitinfo.outputs.sha_short }}.ipa
           if-no-files-found: error

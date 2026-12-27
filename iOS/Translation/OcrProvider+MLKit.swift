@@ -36,6 +36,26 @@ extension OcrProvider {
     func runMLKitOcr(cgImage: CGImage, imageSize: CGSize, sourceLang: String) async -> TextResult {
         let uiImage = UIImage(cgImage: cgImage)
 
+        // A language explicitly selected by the reader should not be overridden
+        // by a different recognizer's longer (but incorrect) OCR output.
+        let recognizer: TextRecognizer?
+        switch sourceLang.lowercased() {
+        case "japanese", "ja": recognizer = MLKitRecognizers.shared.japanese
+        case "chinese", "zh": recognizer = MLKitRecognizers.shared.chinese
+        case "korean", "ko": recognizer = MLKitRecognizers.shared.korean
+        case "english", "en", "spanish", "french", "german", "portuguese", "italian",
+             "turkish", "vietnamese", "polish", "dutch", "indonesian":
+            recognizer = MLKitRecognizers.shared.latin
+        case "auto", "": recognizer = nil
+        default:
+            // Let Vision handle scripts that these four models do not support.
+            return TextResult(blocks: [], language: "")
+        }
+        if let recognizer {
+            let blocks = await Self.recognise(uiImage, recognizer: recognizer)
+            return TextResult(blocks: blocks, language: Self.detectScript(blocks.map(\.text).joined()))
+        }
+
         // Four recognizers, run in parallel, best-of by CJK-weighted score —
         // exactly nyora-android's strategy.
         async let ja = Self.recognise(uiImage, recognizer: MLKitRecognizers.shared.japanese)
@@ -56,10 +76,18 @@ extension OcrProvider {
         return await withCheckedContinuation { cont in
             recognizer.process(visionImage) { result, _ in
                 guard let result else { cont.resume(returning: []); return }
-                let blocks: [MangaBlock] = result.blocks.compactMap { block in
+                // Preserve line geometry rather than accepting an OCR paragraph
+                // as one giant speech bubble. The reader joins nearby lines/columns
+                // using the page's script and reading direction.
+                let blocks: [MangaBlock] = result.blocks.flatMap { block -> [MangaBlock] in
+                    let lines = block.lines.compactMap { line -> MangaBlock? in
+                        let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty, line.frame.width > 0, line.frame.height > 0 else { return nil }
+                        return MangaBlock(text: text, boundingBox: line.frame)
+                    }
+                    if !lines.isEmpty { return lines }
                     let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { return nil }
-                    return MangaBlock(text: block.text, boundingBox: block.frame)
+                    return text.isEmpty ? [] : [MangaBlock(text: text, boundingBox: block.frame)]
                 }
                 cont.resume(returning: blocks)
             }

@@ -82,12 +82,16 @@ struct ChapterTranslationRequest: Codable {
     let source_lang: String
     let target_lang: String
     let dialogues: [DialogueBlock]
+    let glossary: [String: String]
+    let previous_dialogue: [String]
 
-    init(source_lang: String, target_lang: String, dialogues: [DialogueBlock]) {
+    init(source_lang: String, target_lang: String, dialogues: [DialogueBlock], glossary: [String: String] = [:], previousDialogue: [String] = []) {
         self.context = "Manga Chapter Translation"
         self.source_lang = source_lang
         self.target_lang = target_lang
         self.dialogues = dialogues
+        self.glossary = glossary
+        self.previous_dialogue = previousDialogue
     }
 }
 
@@ -98,6 +102,7 @@ struct ChapterTranslationResponse: Codable {
     }
     let reasoning: String?
     let translations: [TranslatedDialogue]
+    let glossary: [String: String]?
 }
 
 /// Language config shared by the OCR + MT layers. Mirrors the Android language maps.
@@ -106,7 +111,7 @@ enum TranslationConfig {
         "AUTO", "English", "Japanese", "Chinese", "Korean",
         "Spanish", "French", "German", "Portuguese", "Italian",
         "Russian", "Arabic", "Hindi", "Turkish", "Vietnamese",
-        "Polish", "Dutch", "Thai", "Indonesian",
+        "Polish", "Dutch", "Thai", "Indonesian", "Persian",
     ]
 
     /// The MT **source** code for a page: the reader's source-language setting
@@ -140,6 +145,7 @@ enum TranslationConfig {
         case "italian": return "it"
         case "russian": return "ru"
         case "arabic": return "ar"
+        case "persian", "farsi", "fa": return "fa"
         case "hindi": return "hi"
         case "turkish": return "tr"
         case "vietnamese": return "vi"
@@ -149,5 +155,33 @@ enum TranslationConfig {
         case "indonesian": return "id"
         default: return "en"
         }
+    }
+}
+
+
+// Keep joiners (especially Persian half-spaces), digits and punctuation intact.
+enum PersianTranslation {
+    static func normalize(_ text: String) -> String {
+        text.replacingOccurrences(of: "ي", with: "ی")
+            .replacingOccurrences(of: "ك", with: "ک")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func glossary(_ text: String) -> [String: String] {
+        var result: [String: String] = [:]
+        for line in text.components(separatedBy: .newlines).prefix(200) {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let name = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let translation = normalize(String(parts[1]))
+            if !name.isEmpty, !translation.isEmpty, name.count <= 80, translation.count <= 80 {
+                result[name] = translation
+            }
+        }
+        return result
+    }
+
+    static func isRTL(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x0600...0x08FF).contains($0.value) || (0xFB50...0xFDFF).contains($0.value) }
     }
 }

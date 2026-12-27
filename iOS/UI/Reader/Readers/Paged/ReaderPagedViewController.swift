@@ -303,6 +303,7 @@ extension ReaderPagedViewController {
         skipProcessing: Bool = false
     ) -> ReaderPageViewController {
         let page = ReaderPageViewController(type: .page, delegate: delegate)
+        page.pageView?.translationSeriesKey = viewModel.manga.identifier
         page.pageView?.imageView.addInteraction(UIContextMenuInteraction(delegate: self))
         if hasImageCallbacks {
             page.onImageisWideImage = { [weak self, weak page] isWide in
@@ -378,6 +379,7 @@ extension ReaderPagedViewController {
         isTransitioning = true
         programmaticMove = true
         currentPage = page
+        updateTranslationPriorities(at: page)
 
         if !animated, resetGesture {
             for subview in pageViewController.view.subviews {
@@ -458,7 +460,17 @@ extension ReaderPagedViewController {
         }
     }
 
+    private func updateTranslationPriorities(at page: Int) {
+        let spread = usesDoublePages ? spreadStart(for: page) : page
+        let end = usesDoublePages && canDisplayAsDoublePage(spread) && canDisplayAsDoublePage(spread + 1) ? spread + 1 : spread
+        for (index, controller) in pageViewControllers.enumerated() {
+            let display = pageIndex(from: index)
+            controller.pageView?.translationPriority = (spread...end).contains(display) ? 0 : (display == end + 1 ? 1 : 2)
+        }
+    }
+
     func loadPages(in range: ClosedRange<Int>) {
+        updateTranslationPriorities(at: currentPage)
         for i in range {
             guard i > 0 else { continue }
             guard i <= displayPageCount else { break }
@@ -919,6 +931,7 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
     ) {
         isTransitioning = false
         setLiveTextButtonHidden(delegate?.barsHidden ?? false)
+        if !completed { updateTranslationPriorities(at: currentPage) }
         if completed {
             for viewController in previousViewControllers {
                 if let pageController = viewController as? ReaderPageViewController {
@@ -934,7 +947,7 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
             completed,
             let viewController = pageViewController.viewControllers?.first,
             let currentIndex = getIndex(of: viewController, pos: .first),
-            pagesToPreload > 0
+            pagesToPreload >= 0
         else {
             return
         }
@@ -996,7 +1009,9 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
                     delegate?.setCurrentPage(actualPage, position: nil)
                 }
                 // preload 1 before and pagesToPreload ahead
-                loadPages(in: page - 1 - (usesDoublePages ? 1 : 0)...page + pagesToPreload + (usesDoublePages ? 1 : 0))
+                let translationPrefetch = TranslationController.shared.enabled && TranslationController.shared.pretranslate ? 1 : 0
+                let ahead = max(pagesToPreload, translationPrefetch)
+                loadPages(in: page - 1 - (usesDoublePages ? 1 : 0)...page + ahead + (usesDoublePages ? 1 : 0))
 
                 if
                     usesDoublePages,
@@ -1050,6 +1065,7 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
             } else {
                 loadPage(at: page)
             }
+            updateTranslationPriorities(at: page)
         }
     }
 }

@@ -145,6 +145,17 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
         return collectionNode.indexPathForItem(at: currentPoint)
     }
 
+    /// Warm only the next loaded image beyond the bottom of the viewport.
+    @MainActor
+    func shouldPretranslate(_ page: Page) -> Bool {
+        guard let current = getCurrentPagePath(pos: .bottom),
+              let chapterPages = pages[safe: current.section] else { return false }
+        let index = current.item + 1
+        guard let next = chapterPages[safe: index] else { return false }
+        return next.type == .imagePage && next.sourceId == page.sourceId &&
+            next.chapterId == page.chapterId && next.index == page.index
+    }
+
     func getCurrentPage() -> Int {
         guard
             let chapter = chapter,
@@ -214,6 +225,12 @@ extension ReaderWebtoonViewController {
         if previousPage != page {
             previousPage = page
             delegate?.setCurrentPage(page, position: nil)
+            if TranslationController.shared.enabled, TranslationController.shared.pretranslate,
+               let path = getCurrentPagePath(pos: .bottom),
+               let chapterPages = pages[safe: path.section], path.item + 1 < chapterPages.count,
+               let next = collectionNode.nodeForItem(at: IndexPath(item: path.item + 1, section: path.section)) as? ReaderWebtoonPageNode {
+                next.refreshTranslation()
+            }
         }
     }
 
@@ -724,7 +741,7 @@ extension ReaderWebtoonViewController: ASCollectionDataSource {
             // image page
             return { [weak self] in
                 guard let self else { return ASCellNode() }
-                let cell = ReaderWebtoonPageNode(source: self.viewModel.source, page: page)
+                let cell = ReaderWebtoonPageNode(source: self.viewModel.source, page: page, translationSeriesKey: self.viewModel.manga.identifier)
                 cell.delegate = self
                 return cell
             }

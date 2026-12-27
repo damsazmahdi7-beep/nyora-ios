@@ -58,6 +58,12 @@ class ReaderPageView: UIView {
     private var translationHost: UIHostingController<TranslationOverlayContainer>?
     private var translationTask: Task<Void, Never>?
     private var translationObserver: NSObjectProtocol?
+    var translationSeriesKey = ""
+    // 0 = current spread, 1 = immediately upcoming page, 2 = image-only preload.
+    var translationPriority = 2 {
+        didSet { if oldValue != translationPriority { refreshTranslation() } }
+    }
+    private var translatedImageID: ObjectIdentifier?
 
     // The decoded/reader-processed page bitmap, kept separately from whatever the
     // view happens to be displaying so the OCR pipeline always sees the original.
@@ -113,7 +119,10 @@ class ReaderPageView: UIView {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.refreshTranslation() }
+            Task { @MainActor in
+                self?.removeTranslationOverlay()
+                self?.refreshTranslation()
+            }
         }
     }
 
@@ -559,7 +568,7 @@ class ReaderPageView: UIView {
 
     private var pageCacheKey: String {
         let page = currentPage
-        let pageID = page.map { "\($0.chapterId)\u{1}\($0.index)" } ?? "unkeyed"
+        let pageID = page.map { "\($0.sourceId)|\($0.chapterId)\u{1}\($0.index)" } ?? "unkeyed"
         return "\(pageID)|\(ImageProcessingSettingsKey.getProcessorSettingsKey())"
     }
 
@@ -572,6 +581,7 @@ class ReaderPageView: UIView {
     /// load path to maintain its own hook — they all land in `fixImageSize`.
     private func capturePageSourceIfNeeded() {
         guard let image = imageView.image, pageSourceImage !== image else { return }
+        removeTranslationOverlay()
         pageSourceImage = image
     }
 
@@ -585,7 +595,11 @@ class ReaderPageView: UIView {
 
     /// Start or tear down the translation overlay based on the global toggle.
     func refreshTranslation() {
-        if TranslationController.shared.enabled, pageSourceImage?.cgImage != nil {
+        let settings = TranslationController.shared
+        if settings.enabled, let image = pageSourceImage, image.cgImage != nil,
+           translationPriority == 0 || (translationPriority == 1 && settings.pretranslate) {
+            guard translatedImageID != ObjectIdentifier(image) else { return }
+            translatedImageID = ObjectIdentifier(image)
             startTranslation()
         } else {
             removeTranslationOverlay()
@@ -611,7 +625,11 @@ class ReaderPageView: UIView {
                 apiKey: controller.byokApiKey,
                 model: controller.byokModel
             ),
-            pageKey: currentPage == nil ? "" : pageCacheKey
+            pageKey: currentPage == nil ? "" : pageCacheKey,
+            seriesKey: translationSeriesKey,
+            persistentCache: controller.persistentCache,
+            colloquialPersian: controller.colloquialPersian,
+            glossary: controller.nameGlossary
         )
         translationTask = Task { [weak self] in
             for await blocks in stream {
@@ -661,6 +679,7 @@ class ReaderPageView: UIView {
     func removeTranslationOverlay() {
         translationTask?.cancel()
         translationTask = nil
+        translatedImageID = nil
         translationHost?.view.removeFromSuperview()
         translationHost = nil
     }

@@ -1,3 +1,5 @@
+> **Persian edition (نسخه فارسی):** See [installation, translation settings, and build instructions](README-Persian.md).
+
 <div align="center">
 
 <img src="https://nyora.xyz/icon.png" width="120" alt="Nyora" />
