@@ -303,7 +303,7 @@ extension ReaderPagedViewController {
         skipProcessing: Bool = false
     ) -> ReaderPageViewController {
         let page = ReaderPageViewController(type: .page, delegate: delegate)
-        page.pageView?.translationSeriesKey = viewModel.manga.identifier
+        page.pageView?.translationSeriesKey = viewModel.manga.uniqueKey
         page.pageView?.imageView.addInteraction(UIContextMenuInteraction(delegate: self))
         if hasImageCallbacks {
             page.onImageisWideImage = { [weak self, weak page] isWide in

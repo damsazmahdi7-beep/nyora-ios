@@ -738,10 +738,11 @@ extension ReaderWebtoonViewController: ASCollectionDataSource {
         guard let chapter else { return { ASCellNode() } }
         var page = pages[indexPath.section][indexPath.item]
         if page.type == .imagePage {
-            // image page
+            // Resolve the series key before Texture creates the cell off the main thread.
+            let seriesKey = viewModel.manga.uniqueKey
             return { [weak self] in
                 guard let self else { return ASCellNode() }
-                let cell = ReaderWebtoonPageNode(source: self.viewModel.source, page: page, translationSeriesKey: self.viewModel.manga.identifier)
+                let cell = ReaderWebtoonPageNode(source: self.viewModel.source, page: page, translationSeriesKey: seriesKey)
                 cell.delegate = self
                 return cell
             }
